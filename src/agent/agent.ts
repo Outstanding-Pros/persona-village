@@ -5,7 +5,6 @@
  * 에이전트의 자율적 행동을 제어한다.
  */
 
-import Anthropic from "@anthropic-ai/sdk";
 import type {
   AgentState,
   AgentAction,
@@ -18,6 +17,7 @@ import { MemoryStream } from "./memory-stream.js";
 import { ReflectionEngine } from "./reflection.js";
 import { PlanningSystem } from "./planning.js";
 import { config } from "../config.js";
+import { getLLM } from "../llm/index.js";
 
 const ACTION_PROMPT = `You are {name}, a {age}-year-old {occupation} living in a village.
 
@@ -53,7 +53,6 @@ export class Agent {
   private memoryStream: MemoryStream;
   private reflectionEngine: ReflectionEngine;
   private planningSystem: PlanningSystem;
-  private llm: Anthropic;
   private currentAgenda: Plan[] = [];
 
   constructor(persona: Persona, memoryStream: MemoryStream) {
@@ -62,7 +61,6 @@ export class Agent {
     this.memoryStream = memoryStream;
     this.reflectionEngine = new ReflectionEngine(memoryStream);
     this.planningSystem = new PlanningSystem();
-    this.llm = new Anthropic();
 
     this.state = {
       id: persona.id,
@@ -90,6 +88,13 @@ export class Agent {
 
   getState(): AgentState {
     return { ...this.state };
+  }
+
+  /**
+   * 에이전트의 현재 위치를 설정
+   */
+  setLocation(location: string): void {
+    this.state.currentLocation = location;
   }
 
   /**
@@ -175,10 +180,8 @@ export class Agent {
       .map((m) => m.memory.content)
       .join("\n");
 
-    const response = await this.llm.messages.create({
-      model: config.modelId,
-      max_tokens: 256,
-      messages: [
+    const dialogue = await getLLM().chat(
+      [
         {
           role: "user",
           content: `You are ${this.persona.name}. You're talking to ${otherAgent.persona.name}.
@@ -188,12 +191,8 @@ Topic: ${topic ?? "casual conversation"}
 What do you say? Respond naturally as this persona. Keep it brief (1-3 sentences).`,
         },
       ],
-    });
-
-    const dialogue =
-      response.content[0].type === "text"
-        ? response.content[0].text
-        : "";
+      { maxTokens: 256 },
+    );
 
     // 대화 기록
     this.memoryStream.add(
@@ -300,14 +299,10 @@ What do you say? Respond naturally as this persona. Keep it brief (1-3 sentences
         observations.join("\n") || "주변에 특별한 것이 없다.",
       );
 
-    const response = await this.llm.messages.create({
-      model: config.modelId,
-      max_tokens: 256,
-      messages: [{ role: "user", content: prompt }],
-    });
-
-    const text =
-      response.content[0].type === "text" ? response.content[0].text : "";
+    const text = await getLLM().chat(
+      [{ role: "user", content: prompt }],
+      { maxTokens: 256 },
+    );
 
     try {
       const jsonMatch = text.match(/\{[\s\S]*\}/);

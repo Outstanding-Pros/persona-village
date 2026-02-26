@@ -5,12 +5,11 @@
  * 리서치 기능을 사용한다.
  *
  * 핵심 흐름:
- * 마을 에이전트 → MCP Client → 외부 리서치 에이전트 MCP Server
+ * Village MCP Server → MCP Client → [stdio] → Research Agent MCP Server
  */
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { mcpConfig } from "../config.js";
 
 export interface ExternalToolResult {
   success: boolean;
@@ -31,34 +30,19 @@ export class ResearchAgentClient {
   }
 
   /**
-   * 외부 리서치 에이전트 MCP 서버에 연결
+   * 외부 리서치 에이전트 MCP 서버에 stdio로 연결
    */
   async connect(command: string, args: string[] = []): Promise<void> {
     const transport = new StdioClientTransport({ command, args });
     await this.client.connect(transport);
     this.connected = true;
 
-    // 사용 가능한 도구 목록 조회
     const toolsResult = await this.client.listTools();
     this.availableTools = toolsResult.tools.map((t) => t.name);
 
-    console.error(
-      `Connected to research agent. Available tools: ${this.availableTools.join(", ")}`,
+    console.log(
+      `✓ Research agent connected. Tools: ${this.availableTools.join(", ")}`,
     );
-  }
-
-  /**
-   * SSE 기반 원격 리서치 에이전트에 연결
-   */
-  async connectRemote(url: string): Promise<void> {
-    if (!url) {
-      throw new Error(
-        "RESEARCH_AGENT_MCP_URL is not configured. Set it in .env",
-      );
-    }
-    // SSE transport는 원격 연결을 위해 별도 구현 필요
-    // @modelcontextprotocol/sdk의 SSE transport 활용
-    console.error(`Remote connection to ${url} - implementation pending`);
   }
 
   /**
@@ -69,31 +53,16 @@ export class ResearchAgentClient {
     args: Record<string, unknown>,
   ): Promise<ExternalToolResult> {
     if (!this.connected) {
-      return {
-        success: false,
-        data: null,
-        error: "Not connected to research agent",
-      };
+      return { success: false, data: null, error: "Not connected to research agent" };
     }
 
     if (!this.availableTools.includes(toolName)) {
-      return {
-        success: false,
-        data: null,
-        error: `Tool '${toolName}' not available on research agent`,
-      };
+      return { success: false, data: null, error: `Tool '${toolName}' not available` };
     }
 
     try {
-      const result = await this.client.callTool({
-        name: toolName,
-        arguments: args,
-      });
-
-      return {
-        success: true,
-        data: result.content,
-      };
+      const result = await this.client.callTool({ name: toolName, arguments: args });
+      return { success: true, data: result.content };
     } catch (error) {
       return {
         success: false,
@@ -103,21 +72,6 @@ export class ResearchAgentClient {
     }
   }
 
-  /**
-   * 외부 리서치 에이전트에서 리소스 읽기
-   */
-  async readResource(uri: string): Promise<unknown> {
-    if (!this.connected) {
-      throw new Error("Not connected to research agent");
-    }
-
-    const result = await this.client.readResource({ uri });
-    return result.contents;
-  }
-
-  /**
-   * 사용 가능한 도구 목록 조회
-   */
   getAvailableTools(): string[] {
     return [...this.availableTools];
   }
@@ -135,17 +89,18 @@ export class ResearchAgentClient {
 }
 
 /**
- * 리서치 에이전트 클라이언트 팩토리
+ * 리서치 에이전트 클라이언트 생성 및 연결
  *
- * 설정에 따라 로컬(stdio) 또는 원격(SSE) 연결을 생성
+ * research-server.ts를 자식 프로세스로 실행하여 stdio MCP 연결
  */
 export async function createResearchClient(): Promise<ResearchAgentClient> {
   const client = new ResearchAgentClient();
 
-  if (mcpConfig.researchAgentUrl) {
-    await client.connectRemote(mcpConfig.researchAgentUrl);
+  try {
+    await client.connect("npx", ["tsx", "src/mcp/research-server.ts"]);
+  } catch (error) {
+    console.log("○ Research agent connection failed (non-critical)");
   }
-  // 로컬 연결은 별도의 command/args로 connect() 호출 필요
 
   return client;
 }

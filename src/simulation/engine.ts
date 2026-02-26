@@ -60,9 +60,8 @@ export class SimulationEngine {
     const agent = new Agent(persona, this.memoryStream);
     this.agents.set(persona.id, agent);
 
-    const state = agent.getState();
-    state.currentLocation = initialLocation;
-    this.world.registerAgent(state);
+    agent.setLocation(initialLocation);
+    this.world.registerAgent(agent.getState());
 
     console.log(`Agent added: ${persona.name} at ${initialLocation}`);
     return agent;
@@ -143,6 +142,11 @@ export class SimulationEngine {
         const { agentId, action } = result.value;
         this.applyAction(agentId, action);
         this.callbacks.onAgentAction?.(agentId, action);
+      } else {
+        const reason = result.reason instanceof Error
+          ? result.reason.message
+          : String(result.reason);
+        console.error(`  ✗ Agent tick failed: ${reason}`);
       }
     }
 
@@ -214,10 +218,27 @@ export class SimulationEngine {
    * 시뮬레이션 상태 스냅샷 (웹 시각화용)
    */
   getSnapshot(): Record<string, unknown> {
+    // 라이브 에이전트 상태 (엔진의 실제 데이터 사용)
+    const agents: Record<string, unknown> = {};
+    for (const agent of this.agents.values()) {
+      const state = agent.getState();
+      agents[agent.id] = {
+        id: agent.id,
+        name: agent.persona.name,
+        occupation: agent.persona.occupation,
+        location: state.currentLocation,
+        action: state.currentAction,
+        status: state.status,
+        energy: state.energy,
+        mood: state.mood,
+      };
+    }
+
     return {
       tick: this.tickCount,
+      time: this.world.getTime(),
       running: this.running,
-      world: this.world.toJSON(),
+      agents,
       agentCount: this.agents.size,
     };
   }

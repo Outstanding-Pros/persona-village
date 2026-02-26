@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>페르소나 마을</title>
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #1a1a2e;
+      font-family: 'Noto Sans KR', -apple-system, sans-serif;
+      display: flex;
+      height: 100vh;
+      color: #e0e0e0;
+      overflow: hidden;
+    }
+    #game-container { flex: 1; position: relative; }
+    #sidebar {
+      width: 320px;
+      background: #16213e;
+      border-left: 1px solid #0f3460;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #sidebar h2 {
+      padding: 16px;
+      font-size: 14px;
+      border-bottom: 1px solid #0f3460;
+      background: #0f3460;
+    }
+    #tick-info {
+      padding: 12px 16px;
+      font-size: 13px;
+      background: #1a1a2e;
+      border-bottom: 1px solid #0f3460;
+    }
+    #tick-info span { color: #53d8fb; }
+    #agent-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+    }
+    .agent-card {
+      padding: 10px 12px;
+      margin: 4px 0;
+      background: #1a1a2e;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+      border: 1px solid transparent;
+      transition: border-color 0.2s;
+    }
+    .agent-card:hover { border-color: #53d8fb; }
+    .agent-card.selected { border-color: #e94560; background: #1e2a4a; }
+    .agent-name { font-weight: bold; font-size: 13px; }
+    .agent-occupation { color: #888; margin-top: 2px; }
+    .agent-action { color: #53d8fb; margin-top: 4px; }
+    .agent-location { color: #a8a8a8; margin-top: 2px; }
+    #detail-panel {
+      border-top: 1px solid #0f3460;
+      padding: 12px 16px;
+      font-size: 12px;
+      max-height: 200px;
+      overflow-y: auto;
+      display: none;
+    }
+    #detail-panel.visible { display: block; }
+    #detail-panel h3 { font-size: 13px; margin-bottom: 8px; color: #e94560; }
+    .memory-item {
+      padding: 4px 0;
+      border-bottom: 1px solid #0f3460;
+      line-height: 1.4;
+    }
+    .memory-type {
+      font-size: 10px;
+      padding: 1px 4px;
+      border-radius: 3px;
+      margin-right: 4px;
+    }
+    .memory-type.observation { background: #2d5f2d; }
+    .memory-type.action { background: #5f2d2d; }
+    .memory-type.dialogue { background: #2d2d5f; }
+    .memory-type.reflection { background: #5f5f2d; }
+    #status-bar {
+      padding: 8px 16px;
+      font-size: 11px;
+      background: #0f3460;
+      color: #888;
+    }
+    #status-bar .connected { color: #4caf50; }
+    #status-bar .disconnected { color: #e94560; }
+  </style>
+</head>
+<body>
+  <div id="game-container"></div>
+  <div id="sidebar">
+    <h2>페르소나 마을 (Persona Village)</h2>
+    <div id="tick-info">접속 대기중...</div>
+    <div id="agent-list"></div>
+    <div id="detail-panel">
+      <h3 id="detail-title"></h3>
+      <div id="detail-content"></div>
+    </div>
+    <div id="status-bar">
+      상태: <span class="disconnected">연결 중...</span>
+    </div>
+  </div>
+  <script src="/js/game.js"></script>
+</body>
+</html>

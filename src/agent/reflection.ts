@@ -8,10 +8,10 @@
  * "이 인물이 주변 사람들에 대해 느끼는 공통된 태도는 무엇인가?"
  */
 
-import Anthropic from "@anthropic-ai/sdk";
 import type { MemoryRecord, Reflection, Persona } from "../types/index.js";
 import type { MemoryStream } from "./memory-stream.js";
 import { config } from "../config.js";
+import { getLLM } from "../llm/index.js";
 
 const REFLECTION_PROMPT = `You are analyzing the memories of a persona in a village simulation.
 
@@ -29,13 +29,11 @@ Respond in JSON format:
 ]`;
 
 export class ReflectionEngine {
-  private llm: Anthropic;
   private memoryStream: MemoryStream;
   private importanceThreshold: number;
   private lastReflectionTime: Map<string, number> = new Map();
 
   constructor(memoryStream: MemoryStream) {
-    this.llm = new Anthropic();
     this.memoryStream = memoryStream;
     this.importanceThreshold = config.reflectionImportanceThreshold;
   }
@@ -75,14 +73,10 @@ export class ReflectionEngine {
       .replace("{memories}", memoriesText)
       .replace("{count}", String(reflectionCount));
 
-    const response = await this.llm.messages.create({
-      model: config.modelId,
-      max_tokens: 1024,
-      messages: [{ role: "user", content: prompt }],
-    });
-
-    const text =
-      response.content[0].type === "text" ? response.content[0].text : "";
+    const text = await getLLM().chat(
+      [{ role: "user", content: prompt }],
+      { maxTokens: 1024 },
+    );
 
     const reflections = this.parseReflections(text, agentId, currentTime);
 
@@ -115,19 +109,15 @@ export class ReflectionEngine {
       .map((m) => m.content)
       .join("\n");
 
-    const response = await this.llm.messages.create({
-      model: config.modelId,
-      max_tokens: 512,
-      messages: [
+    const text = await getLLM().chat(
+      [
         {
           role: "user",
           content: `Given these recent experiences of a village resident:\n${memoriesText}\n\nGenerate 3 questions that would help understand this person's deeper motivations and patterns. Respond as a JSON array of strings.`,
         },
       ],
-    });
-
-    const text =
-      response.content[0].type === "text" ? response.content[0].text : "[]";
+      { maxTokens: 512 },
+    );
 
     try {
       const jsonMatch = text.match(/\[[\s\S]*\]/);

@@ -6,10 +6,9 @@
  * 에이전트의 핵심 기억으로 변환하는 프로세스.
  */
 
-import Anthropic from "@anthropic-ai/sdk";
 import { v4 as uuid } from "uuid";
 import type { Persona, Relationship, EconomicStatus } from "../types/index.js";
-import { config } from "../config.js";
+import { getLLM } from "../llm/index.js";
 
 const PERSONA_FROM_INTERVIEW_PROMPT = `You are converting interview data into a structured persona for a village simulation.
 
@@ -37,12 +36,6 @@ Extract 5-10 core memories that define this person's personality and worldview.
 Focus on experiences that would influence their daily decisions and social behavior.`;
 
 export class PersonaBuilder {
-  private llm: Anthropic;
-
-  constructor() {
-    this.llm = new Anthropic();
-  }
-
   /**
    * 인터뷰 텍스트로부터 페르소나 생성
    */
@@ -52,14 +45,10 @@ export class PersonaBuilder {
       interviewText,
     );
 
-    const response = await this.llm.messages.create({
-      model: config.modelId,
-      max_tokens: 1024,
-      messages: [{ role: "user", content: prompt }],
-    });
-
-    const text =
-      response.content[0].type === "text" ? response.content[0].text : "";
+    const text = await getLLM().chat(
+      [{ role: "user", content: prompt }],
+      { maxTokens: 1024 },
+    );
 
     const jsonMatch = text.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {

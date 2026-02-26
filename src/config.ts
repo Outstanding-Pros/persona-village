@@ -30,7 +30,9 @@ export const config: SimulationConfig = {
     "REFLECTION_IMPORTANCE_THRESHOLD",
     150,
   ),
+  llmProvider: envStr("LLM_PROVIDER", "mock") as "anthropic" | "ollama" | "mock",
   modelId: envStr("MODEL_ID", "claude-sonnet-4-6"),
+  ollamaModel: envStr("OLLAMA_MODEL", "llama3.2"),
 };
 
 export const mcpConfig = {

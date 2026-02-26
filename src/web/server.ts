@@ -1,78 +1,63 @@
 /**
- * Web Visualization Server - 게더타운 스타일 웹 시각화
+ * Web Visualization Server
  *
- * 시뮬레이션 상태를 실시간으로 웹 클라이언트에 전달한다.
- *
- * 아키텍처:
- * - HTTP 서버: 정적 파일 (HTML, JS, 에셋) 제공
- * - WebSocket 서버: 실시간 에이전트 상태 브로드캐스트
- *
- * 웹 클라이언트 (추후 구현):
- * - Phaser.js 기반 2D 타일맵 렌더링
- * - 에이전트 스프라이트 이동 애니메이션
- * - 대화 버블 표시
- * - 에이전트 클릭 시 상세 정보 패널 (기억, 계획, 관계)
- *
- * 기술적 검증: ✅ 가능
- * - Phaser.js는 2D 타일 기반 렌더링에 최적화
- * - WebSocket으로 실시간 동기화 가능
- * - Stanford Smallville 프로젝트가 동일한 접근법으로 구현 선례
- * - viewport culling과 agent sleeping으로 다수 에이전트 처리 가능
+ * - HTTP: 정적 파일 서빙 (public/)
+ * - WebSocket: 실시간 시뮬레이션 상태 브로드캐스트
  */
 
-import { createServer } from "node:http";
+import { createServer, IncomingMessage, ServerResponse } from "node:http";
+import { readFile } from "node:fs/promises";
+import { join, extname } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import { webConfig } from "../config.js";
 
-export interface WebServerOptions {
-  httpPort: number;
-  wsPort: number;
-}
+const MIME_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+};
 
 export class VillageWebServer {
   private wss: WebSocketServer | null = null;
   private clients: Set<WebSocket> = new Set();
+  private onSelectAgent?: (ws: WebSocket, agentId: string) => void;
 
-  async start(options?: Partial<WebServerOptions>): Promise<void> {
-    const wsPort = options?.wsPort ?? webConfig.wsPort;
+  /**
+   * HTTP + WebSocket 서버 시작
+   */
+  async start(opts?: {
+    onSelectAgent?: (ws: WebSocket, agentId: string) => void;
+  }): Promise<void> {
+    this.onSelectAgent = opts?.onSelectAgent;
 
-    // WebSocket 서버 - 실시간 상태 브로드캐스트
-    this.wss = new WebSocketServer({ port: wsPort });
+    // HTTP - 정적 파일 서빙
+    const httpServer = createServer(this.handleHttp);
+    httpServer.listen(webConfig.port, () => {
+      console.log(`✓ Web UI: http://localhost:${webConfig.port}`);
+    });
+
+    // WebSocket - 실시간 브로드캐스트
+    this.wss = new WebSocketServer({ server: httpServer });
 
     this.wss.on("connection", (ws) => {
       this.clients.add(ws);
-      console.log(
-        `Web client connected. Total clients: ${this.clients.size}`,
-      );
-
-      ws.on("close", () => {
-        this.clients.delete(ws);
-      });
-
+      ws.on("close", () => this.clients.delete(ws));
       ws.on("message", (data) => {
-        // 클라이언트로부터의 메시지 처리 (에이전트 선택, 줌, 필터 등)
         try {
-          const message = JSON.parse(data.toString());
-          this.handleClientMessage(ws, message);
-        } catch {
-          // ignore malformed messages
-        }
+          const msg = JSON.parse(data.toString());
+          this.handleClientMessage(ws, msg);
+        } catch { /* ignore */ }
       });
     });
 
-    console.log(`WebSocket server running on ws://localhost:${wsPort}`);
+    console.log(`✓ WebSocket: ws://localhost:${webConfig.port}`);
   }
 
-  /**
-   * 시뮬레이션 상태를 모든 웹 클라이언트에 브로드캐스트
-   */
   broadcast(snapshot: Record<string, unknown>): void {
-    const data = JSON.stringify({
-      type: "simulation_update",
-      payload: snapshot,
-      timestamp: Date.now(),
-    });
-
+    const data = JSON.stringify({ type: "simulation_update", payload: snapshot });
     for (const client of this.clients) {
       if (client.readyState === WebSocket.OPEN) {
         client.send(data);
@@ -80,26 +65,33 @@ export class VillageWebServer {
     }
   }
 
-  /**
-   * 특정 에이전트의 상세 정보 전송
-   */
-  sendAgentDetail(ws: WebSocket, agentDetail: Record<string, unknown>): void {
-    ws.send(
-      JSON.stringify({
-        type: "agent_detail",
-        payload: agentDetail,
-        timestamp: Date.now(),
-      }),
-    );
+  sendAgentDetail(ws: WebSocket, detail: Record<string, unknown>): void {
+    ws.send(JSON.stringify({ type: "agent_detail", payload: detail }));
   }
 
-  private handleClientMessage(
-    ws: WebSocket,
-    message: Record<string, unknown>,
-  ): void {
-    switch (message.type) {
+  private handleHttp = async (req: IncomingMessage, res: ServerResponse) => {
+    let filePath = req.url === "/" ? "/index.html" : req.url ?? "/index.html";
+    filePath = join(process.cwd(), "public", filePath);
+
+    const ext = extname(filePath);
+    const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
+
+    try {
+      const content = await readFile(filePath);
+      res.writeHead(200, { "Content-Type": contentType });
+      res.end(content);
+    } catch {
+      res.writeHead(404, { "Content-Type": "text/plain" });
+      res.end("Not Found");
+    }
+  };
+
+  private handleClientMessage(ws: WebSocket, msg: Record<string, unknown>): void {
+    switch (msg.type) {
       case "select_agent":
-        // TODO: 에이전트 상세 정보 조회 및 전송
+        if (typeof msg.agentId === "string" && this.onSelectAgent) {
+          this.onSelectAgent(ws, msg.agentId);
+        }
         break;
       case "ping":
         ws.send(JSON.stringify({ type: "pong" }));
@@ -108,9 +100,7 @@ export class VillageWebServer {
   }
 
   stop(): void {
-    for (const client of this.clients) {
-      client.close();
-    }
+    for (const client of this.clients) client.close();
     this.clients.clear();
     this.wss?.close();
   }

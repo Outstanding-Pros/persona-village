@@ -2,8 +2,7 @@
  * MCP Server - 페르소나 마을 MCP 서버
  *
  * 마을 내 도구(Tools)와 리소스(Resources)를 외부에 노출한다.
- * - Tools: 에이전트 행동, 리서치, 마을 상호작용
- * - Resources: 마을 지도, 에이전트 상태, 기억 데이터
+ * SimulationEngine에 연결하여 실제 데이터를 반환한다.
  *
  * 전송 계층: stdio (로컬) 또는 SSE 기반 HTTP (원격)
  */
@@ -11,10 +10,13 @@
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { villageTools } from "./tools/village-tools.js";
-import { researchTools } from "./tools/research-tools.js";
+import type { SimulationEngine } from "../simulation/engine.js";
+import type { ResearchAgentClient } from "./client.js";
 
-export function createVillageServer(): McpServer {
+export function createVillageServer(
+  engine?: SimulationEngine,
+  researchClient?: ResearchAgentClient,
+): McpServer {
   const server = new McpServer({
     name: "persona-village",
     version: "0.1.0",
@@ -24,244 +26,364 @@ export function createVillageServer(): McpServer {
 
   server.tool(
     "move_to_location",
-    villageTools[0].description,
-    { destination: z.string().describe("이동할 장소의 ID 또는 이름") },
-    async ({ destination }) => {
-      // TODO: World engine과 연결하여 실제 이동 처리
+    "마을 내 특정 장소로 이동합니다. 인접한 장소로만 이동 가능합니다.",
+    {
+      agent_id: z.string().describe("이동할 에이전트 ID"),
+      destination: z.string().describe("이동할 장소의 ID"),
+    },
+    async ({ agent_id, destination }) => {
+      if (!engine) {
+        return { content: [{ type: "text" as const, text: JSON.stringify({ success: false, error: "Engine not connected" }) }] };
+      }
+
+      const agent = engine.getAgent(agent_id);
+      if (!agent) {
+        return { content: [{ type: "text" as const, text: JSON.stringify({ success: false, error: `Agent ${agent_id} not found` }) }] };
+      }
+
+      const from = agent.getState().currentLocation;
+      const moved = engine.getWorld().moveAgent(agent_id, from, destination);
+
+      if (moved) {
+        agent.setLocation(destination);
+      }
+
       return {
-        content: [
-          {
-            type: "text" as const,
-            text: JSON.stringify({
-              success: true,
-              message: `${destination}(으)로 이동했습니다.`,
-            }),
-          },
-        ],
+        content: [{
+          type: "text" as const,
+          text: JSON.stringify({
+            success: moved,
+            agent: agent.persona.name,
+            from,
+            to: destination,
+            message: moved ? `${destination}(으)로 이동했습니다.` : "이동할 수 없는 장소입니다.",
+          }),
+        }],
       };
     },
   );
 
   server.tool(
     "speak_to_agent",
-    villageTools[1].description,
+    "같은 장소에 있는 다른 에이전트에게 말을 겁니다.",
     {
+      agent_id: z.string().describe("말하는 에이전트 ID"),
       target_agent_id: z.string().describe("대화 상대 에이전트의 ID"),
-      message: z.string().describe("전달할 메시지"),
       topic: z.string().optional().describe("대화 주제"),
     },
-    async ({ target_agent_id, message, topic }) => {
-      // TODO: Agent conversation engine과 연결
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: JSON.stringify({
-              success: true,
-              target: target_agent_id,
-              message,
-              topic,
-            }),
-          },
-        ],
-      };
-    },
-  );
+    async ({ agent_id, target_agent_id, topic }) => {
+      if (!engine) {
+        return { content: [{ type: "text" as const, text: JSON.stringify({ success: false, error: "Engine not connected" }) }] };
+      }
 
-  server.tool(
-    "post_recruitment_notice",
-    villageTools[2].description,
-    {
-      title: z.string().describe("공고 제목"),
-      content: z.string().describe("상세 모집 내용"),
-      location: z.string().describe("활동 장소"),
-      reward: z.number().optional().describe("참여 시 제공되는 보상"),
-    },
-    async ({ title, content, location, reward }) => {
-      // TODO: Notice board system과 연결
+      const agent = engine.getAgent(agent_id);
+      const target = engine.getAgent(target_agent_id);
+
+      if (!agent || !target) {
+        return { content: [{ type: "text" as const, text: JSON.stringify({ success: false, error: "Agent not found" }) }] };
+      }
+
+      const dialogue = await agent.converse(target, engine.getTickCount(), topic);
+
       return {
-        content: [
-          {
-            type: "text" as const,
-            text: JSON.stringify({
-              success: true,
-              notice: { title, content, location, reward },
-            }),
-          },
-        ],
+        content: [{
+          type: "text" as const,
+          text: JSON.stringify({
+            success: true,
+            speaker: agent.persona.name,
+            listener: target.persona.name,
+            dialogue,
+            topic,
+          }),
+        }],
       };
     },
   );
 
   server.tool(
     "observe_surroundings",
-    villageTools[4].description,
+    "특정 에이전트의 현재 위치 주변 환경을 관찰합니다.",
     {
-      focus: z.string().optional().describe("특별히 관찰할 대상"),
+      agent_id: z.string().describe("관찰하는 에이전트 ID"),
     },
-    async ({ focus }) => {
-      // TODO: World state에서 현재 위치 정보 조회
+    async ({ agent_id }) => {
+      if (!engine) {
+        return { content: [{ type: "text" as const, text: JSON.stringify({ success: false, error: "Engine not connected" }) }] };
+      }
+
+      const agent = engine.getAgent(agent_id);
+      if (!agent) {
+        return { content: [{ type: "text" as const, text: JSON.stringify({ success: false, error: "Agent not found" }) }] };
+      }
+
+      const state = agent.getState();
+      const observations = engine.getWorld().getObservationsFor(agent_id, state.currentLocation);
+      const location = engine.getWorld().getLocation(state.currentLocation);
+
       return {
-        content: [
-          {
-            type: "text" as const,
-            text: JSON.stringify({
-              success: true,
-              observations: [],
-              focus,
-            }),
-          },
-        ],
+        content: [{
+          type: "text" as const,
+          text: JSON.stringify({
+            success: true,
+            agent: agent.persona.name,
+            location: {
+              id: location?.id,
+              name: location?.name,
+              type: location?.type,
+            },
+            observations,
+            nearby_agents: engine.getWorld().getAgentsAtLocation(state.currentLocation)
+              .filter((id) => id !== agent_id),
+          }),
+        }],
       };
     },
   );
 
-  // ─── Research Tools (외부 리서치 에이전트 연결) ──────────
+  server.tool(
+    "list_agents",
+    "마을의 모든 에이전트 정보를 조회합니다.",
+    {},
+    async () => {
+      if (!engine) {
+        return { content: [{ type: "text" as const, text: JSON.stringify({ agents: [] }) }] };
+      }
+
+      const agents = engine.getAllAgents().map((a) => {
+        const s = a.getState();
+        return {
+          id: a.id,
+          name: a.persona.name,
+          age: a.persona.age,
+          occupation: a.persona.occupation,
+          location: s.currentLocation,
+          status: s.status,
+          action: s.currentAction,
+        };
+      });
+
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify({ agents, total: agents.length }) }],
+      };
+    },
+  );
+
+  server.tool(
+    "get_village_map",
+    "마을 전체 지도와 장소 정보를 조회합니다.",
+    {},
+    async () => {
+      if (!engine) {
+        return { content: [{ type: "text" as const, text: JSON.stringify({ locations: [] }) }] };
+      }
+
+      const locations = engine.getWorld().getAllLocations().map((loc) => ({
+        id: loc.id,
+        name: loc.name,
+        type: loc.type,
+        occupants: loc.occupants,
+        adjacent: loc.adjacentLocations,
+        children: loc.children,
+      }));
+
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify({ locations, total: locations.length }) }],
+      };
+    },
+  );
+
+  // ─── Research Tools (리서치 에이전트 프록시) ────────────────
 
   server.tool(
     "conduct_survey",
-    researchTools[0].description,
+    "마을 에이전트를 대상으로 설문조사를 실시하고 결과를 분석합니다.",
     {
       survey_title: z.string().describe("설문 제목"),
-      questions: z
-        .array(
-          z.object({
-            question: z.string(),
-            type: z.enum(["open_ended", "multiple_choice", "likert_scale"]),
-            options: z.array(z.string()).optional(),
-          }),
-        )
-        .describe("설문 질문 목록"),
-      target_demographics: z.record(z.unknown()).optional(),
+      questions: z.array(z.string()).describe("설문 질문 목록"),
+      target_agent_ids: z.array(z.string()).optional().describe("대상 에이전트 ID (비면 전체)"),
     },
-    async ({ survey_title, questions, target_demographics }) => {
-      // TODO: 외부 리서치 에이전트 MCP 클라이언트로 전달
+    async ({ survey_title, questions, target_agent_ids }) => {
+      if (!engine) {
+        return { content: [{ type: "text" as const, text: JSON.stringify({ success: false, error: "Engine not connected" }) }] };
+      }
+
+      // 대상 에이전트 결정
+      const allAgents = engine.getAllAgents();
+      const targets = target_agent_ids
+        ? allAgents.filter((a) => target_agent_ids.includes(a.id))
+        : allAgents;
+
+      // 각 에이전트의 페르소나 기반 응답 생성 (LLM 또는 mock)
+      const { getLLM } = await import("../llm/index.js");
+      const responses = [];
+
+      for (const agent of targets) {
+        const answers = [];
+        for (const question of questions) {
+          const text = await getLLM().chat([{
+            role: "user",
+            content: `You are ${agent.persona.name}, ${agent.persona.age}세 ${agent.persona.occupation}. ${agent.persona.description}\n\n설문 질문: ${question}\n\n1-2문장으로 자연스럽게 답하세요.`,
+          }], { maxTokens: 128 });
+          answers.push({ question, answer: text });
+        }
+        responses.push({
+          agent_name: agent.persona.name,
+          agent_occupation: agent.persona.occupation,
+          answers,
+        });
+      }
+
+      // 리서치 서버가 연결되어 있으면 분석 요청
+      if (researchClient?.isConnected()) {
+        const analysis = await researchClient.callTool("analyze_survey", {
+          survey_title,
+          responses,
+        });
+        return { content: [{ type: "text" as const, text: JSON.stringify(analysis.data) }] };
+      }
+
+      // 리서치 서버 없으면 원시 데이터 반환
       return {
-        content: [
-          {
-            type: "text" as const,
-            text: JSON.stringify({
-              success: true,
-              survey_id: `survey-${Date.now()}`,
-              title: survey_title,
-              question_count: questions.length,
-              status: "dispatched_to_research_agent",
-            }),
-          },
-        ],
+        content: [{
+          type: "text" as const,
+          text: JSON.stringify({
+            survey_title,
+            respondent_count: responses.length,
+            responses,
+          }),
+        }],
       };
     },
   );
 
   server.tool(
-    "conduct_interview",
-    researchTools[1].description,
+    "collect_behavioral_data",
+    "에이전트의 최근 행동 데이터를 수집합니다.",
     {
-      target_agent_id: z.string().describe("인터뷰 대상 에이전트 ID"),
-      topic: z.string().describe("인터뷰 주제"),
-      depth: z
-        .enum(["surface", "moderate", "deep"])
-        .optional()
-        .describe("인터뷰 깊이"),
-      rapport_strategy: z
-        .enum(["active_listening", "reciprocity", "gradual_disclosure"])
-        .optional()
-        .describe("라포 형성 전략"),
+      data_type: z.enum(["movement_patterns", "social_interactions", "opinion_changes"]).describe("수집할 데이터 유형"),
+      agent_ids: z.array(z.string()).optional().describe("대상 에이전트 IDs (비면 전체)"),
+      limit: z.number().optional().describe("최대 수집 건수"),
     },
-    async ({ target_agent_id, topic, depth, rapport_strategy }) => {
-      // TODO: 인터뷰 엔진 + 외부 리서치 에이전트와 연결
+    async ({ data_type, agent_ids, limit }) => {
+      if (!engine) {
+        return { content: [{ type: "text" as const, text: JSON.stringify({ entries: [] }) }] };
+      }
+
+      const { MemoryStream } = await import("../agent/memory-stream.js");
+      const stream = new MemoryStream();
+
+      const allAgents = engine.getAllAgents();
+      const targets = agent_ids
+        ? allAgents.filter((a) => agent_ids.includes(a.id))
+        : allAgents;
+
+      const entries = [];
+      const maxEntries = limit ?? 100;
+
+      for (const agent of targets) {
+        const memories = stream.getRecent(agent.id, Math.ceil(maxEntries / targets.length));
+        const typeFilter = data_type === "social_interactions" ? "dialogue"
+          : data_type === "movement_patterns" ? "action"
+          : "observation";
+
+        for (const mem of memories) {
+          if (mem.type === typeFilter || data_type === "movement_patterns") {
+            entries.push({
+              agent_name: agent.persona.name,
+              tick: mem.createdAt,
+              action_type: mem.type,
+              description: mem.content,
+              location: agent.getState().currentLocation,
+            });
+          }
+        }
+      }
+
+      stream.close();
+
+      // 리서치 서버 연결 시 패턴 분석 요청
+      if (researchClient?.isConnected()) {
+        const analysis = await researchClient.callTool("extract_behavioral_patterns", {
+          data_type,
+          entries: entries.slice(0, maxEntries),
+        });
+        return { content: [{ type: "text" as const, text: JSON.stringify(analysis.data) }] };
+      }
+
       return {
-        content: [
-          {
-            type: "text" as const,
-            text: JSON.stringify({
-              success: true,
-              interview_id: `interview-${Date.now()}`,
-              target: target_agent_id,
-              topic,
-              depth: depth ?? "moderate",
-              rapport_strategy: rapport_strategy ?? "active_listening",
-              status: "in_progress",
-            }),
-          },
-        ],
+        content: [{
+          type: "text" as const,
+          text: JSON.stringify({ data_type, entries: entries.slice(0, maxEntries), total: entries.length }),
+        }],
       };
     },
   );
 
-  // ─── Resources (마을 리소스 URI) ─────────────────────────
+  // ─── Resources ─────────────────────────────────────────────
 
   server.resource(
     "village-map",
     "map://village/overview",
-    async () => ({
-      contents: [
-        {
+    async () => {
+      const locations = engine?.getWorld().getAllLocations().map((l) => ({
+        id: l.id, name: l.name, type: l.type, occupants: l.occupants,
+      })) ?? [];
+
+      return {
+        contents: [{
           uri: "map://village/overview",
-          text: JSON.stringify({
-            name: "페르소나 마을",
-            locations: [],
-            description: "마을 전체 지도 개요",
-          }),
+          text: JSON.stringify({ name: "페르소나 마을", locations }),
           mimeType: "application/json",
-        },
-      ],
-    }),
+        }],
+      };
+    },
   );
 
   server.resource(
     "agent-list",
     "agents://village/list",
-    async () => ({
-      contents: [
-        {
+    async () => {
+      const agents = engine?.getAllAgents().map((a) => ({
+        id: a.id, name: a.persona.name, occupation: a.persona.occupation,
+        location: a.getState().currentLocation,
+      })) ?? [];
+
+      return {
+        contents: [{
           uri: "agents://village/list",
-          text: JSON.stringify({ agents: [], total: 0 }),
+          text: JSON.stringify({ agents, total: agents.length }),
           mimeType: "application/json",
-        },
-      ],
-    }),
+        }],
+      };
+    },
   );
 
-  // 동적 리소스: 특정 장소 상태
-  server.resource(
-    "location-status",
-    new ResourceTemplate("map://location/{locationId}/status", {
-      list: undefined,
-    }),
-    async (uri, { locationId }) => ({
-      contents: [
-        {
-          uri: uri.href,
-          text: JSON.stringify({
-            locationId,
-            occupants: [],
-            objects: [],
-            environment: {},
-          }),
-          mimeType: "application/json",
-        },
-      ],
-    }),
-  );
-
-  // 동적 리소스: 에이전트 메모리
   server.resource(
     "agent-memory",
     new ResourceTemplate("agents://{agentId}/memory", { list: undefined }),
-    async (uri, { agentId }) => ({
-      contents: [
-        {
+    async (uri, { agentId }) => {
+      let recentMemories: unknown[] = [];
+      if (engine) {
+        const { MemoryStream } = await import("../agent/memory-stream.js");
+        const stream = new MemoryStream();
+        const memories = stream.getRecent(agentId as string, 20);
+        recentMemories = memories.map((m) => ({
+          type: m.type,
+          content: m.content,
+          importance: m.importance,
+          time: m.createdAt,
+        }));
+        stream.close();
+      }
+
+      return {
+        contents: [{
           uri: uri.href,
-          text: JSON.stringify({
-            agentId,
-            recentMemories: [],
-            reflections: [],
-          }),
+          text: JSON.stringify({ agentId, recentMemories }),
           mimeType: "application/json",
-        },
-      ],
-    }),
+        }],
+      };
+    },
   );
 
   return server;
@@ -277,7 +399,6 @@ async function main(): Promise<void> {
   console.error("Persona Village MCP Server running on stdio");
 }
 
-// 직접 실행 시 서버 시작
 const isMainModule = process.argv[1]?.endsWith("server.ts") ||
   process.argv[1]?.endsWith("server.js");
 if (isMainModule) {

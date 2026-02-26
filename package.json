@@ -9,8 +9,10 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsx watch src/index.ts",
+    "dev:web": "WEB_ENABLED=true tsx watch src/index.ts",
     "start": "node dist/index.js",
     "start:mcp-server": "tsx src/mcp/server.ts",
+    "start:research-server": "tsx src/mcp/research-server.ts",
     "start:simulation": "tsx src/simulation/engine.ts",
     "test": "vitest",
     "test:run": "vitest run",

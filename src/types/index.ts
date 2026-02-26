@@ -209,7 +209,9 @@ export interface SimulationConfig {
   memoryRetrievalTopK: number;
   scoringWeights: MemoryScoringWeights;
   reflectionImportanceThreshold: number;
+  llmProvider: "anthropic" | "ollama" | "mock";
   modelId: string;
+  ollamaModel: string;
 }
 
 // ─── Participation Utility (ABM) ─────────────────────────────

@@ -17,6 +17,7 @@ import type {
   MemoryMetadata,
 } from "../types/index.js";
 import { config, dbConfig } from "../config.js";
+import { embed } from "../llm/embeddings.js";
 
 export class MemoryStream {
   private db: Database.Database;
@@ -62,12 +63,15 @@ export class MemoryStream {
     metadata: MemoryMetadata = {},
     embedding?: number[],
   ): MemoryRecord {
+    // 임베딩이 없으면 로컬 n-gram 해싱으로 자동 생성
+    const vec = embedding ?? embed(content);
+
     const record: MemoryRecord = {
       id: uuid(),
       agentId,
       type,
       content,
-      embedding,
+      embedding: vec,
       importance: Math.max(1, Math.min(10, Math.round(importance))),
       createdAt: simulationTime,
       lastAccessedAt: simulationTime,
@@ -84,7 +88,7 @@ export class MemoryStream {
         record.agentId,
         record.type,
         record.content,
-        embedding ? JSON.stringify(embedding) : null,
+        JSON.stringify(vec),
         record.importance,
         record.createdAt,
         record.lastAccessedAt,
@@ -105,6 +109,11 @@ export class MemoryStream {
     query: MemoryRetrievalQuery,
     currentTime: number,
   ): { memory: MemoryRecord; score: MemoryScore }[] {
+    // 쿼리 텍스트를 자동 임베딩 (명시적 queryEmbedding이 없으면)
+    if (!query.queryEmbedding && query.query) {
+      query = { ...query, queryEmbedding: embed(query.query) };
+    }
+
     const rows = this.db
       .prepare(
         `SELECT * FROM memories WHERE agent_id = ? ORDER BY created_at DESC LIMIT 1000`,

@@ -6,7 +6,6 @@
  * 3. 반응적 재계획(Reactive Re-planning): 실시간 이벤트에 따른 수정
  */
 
-import Anthropic from "@anthropic-ai/sdk";
 import { v4 as uuid } from "uuid";
 import type {
   Plan,
@@ -16,6 +15,7 @@ import type {
   MemoryRecord,
 } from "../types/index.js";
 import { config } from "../config.js";
+import { getLLM } from "../llm/index.js";
 
 const DAILY_PLAN_PROMPT = `You are generating a daily plan for a persona in a village simulation.
 
@@ -46,12 +46,6 @@ Respond in JSON:
 {{"should_replan": true/false, "new_plan": {{"description": "...", "duration_minutes": N, "location": "..."}} }}`;
 
 export class PlanningSystem {
-  private llm: Anthropic;
-
-  constructor() {
-    this.llm = new Anthropic();
-  }
-
   /**
    * 일일 계획 수립
    */
@@ -77,14 +71,10 @@ export class PlanningSystem {
         `위치: ${currentState.currentLocation}, 기분: ${currentState.mood > 0 ? "좋음" : "보통"}, 에너지: ${currentState.energy}%`,
       );
 
-    const response = await this.llm.messages.create({
-      model: config.modelId,
-      max_tokens: 1024,
-      messages: [{ role: "user", content: prompt }],
-    });
-
-    const text =
-      response.content[0].type === "text" ? response.content[0].text : "[]";
+    const text = await getLLM().chat(
+      [{ role: "user", content: prompt }],
+      { maxTokens: 1024 },
+    );
 
     const activities = this.parseDailyPlan(text);
 
@@ -127,14 +117,10 @@ export class PlanningSystem {
       .replace("{event}", event)
       .replace("{time}", `${Math.floor(currentTime / 60)}:${String(currentTime % 60).padStart(2, "0")}`);
 
-    const response = await this.llm.messages.create({
-      model: config.modelId,
-      max_tokens: 512,
-      messages: [{ role: "user", content: prompt }],
-    });
-
-    const text =
-      response.content[0].type === "text" ? response.content[0].text : "";
+    const text = await getLLM().chat(
+      [{ role: "user", content: prompt }],
+      { maxTokens: 512 },
+    );
 
     try {
       const jsonMatch = text.match(/\{[\s\S]*\}/);
@@ -178,10 +164,8 @@ export class PlanningSystem {
     const durationMinutes = plan.endTime - plan.startTime;
     if (durationMinutes <= 15) return [plan];
 
-    const response = await this.llm.messages.create({
-      model: config.modelId,
-      max_tokens: 512,
-      messages: [
+    const text = await getLLM().chat(
+      [
         {
           role: "user",
           content: `Break down this activity into smaller 10-15 minute steps for ${persona.name} (${persona.occupation}):
@@ -190,10 +174,8 @@ Activity: ${plan.description} (${durationMinutes} minutes at ${plan.location})
 Respond as JSON array: [{"description": "...", "duration_minutes": N}]`,
         },
       ],
-    });
-
-    const text =
-      response.content[0].type === "text" ? response.content[0].text : "[]";
+      { maxTokens: 512 },
+    );
 
     try {
       const jsonMatch = text.match(/\[[\s\S]*\]/);
